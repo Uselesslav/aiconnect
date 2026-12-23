@@ -309,12 +309,12 @@ export class AiConnect {
    * with the signal's reason as soon as it aborts.
    */
   settledState(signal?: AbortSignal): Promise<ConnectionState> {
-    return untilStopped(this.settledReads(), signal);
+    return untilStopped(this.settledReads(signal), signal);
   }
 
-  private async settledReads(): Promise<ConnectionState> {
+  private async settledReads(signal?: AbortSignal): Promise<ConnectionState> {
     for (;;) {
-      const state = await this.settledStatus();
+      const state = await this.settledStatus(signal);
       if (state.status !== 'connected' || !state.account) {
         return state;
       }
@@ -325,17 +325,26 @@ export class AiConnect {
     }
   }
 
-  private settledStatus(): Promise<ConnectionState> {
+  private settledStatus(signal?: AbortSignal): Promise<ConnectionState> {
     if (!SETTLING.has(this.current.status)) {
       return Promise.resolve(this.current);
     }
-    return new Promise((resolve) => {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason);
+    }
+    return new Promise((resolve, reject) => {
+      const stop = () => {
+        unsubscribe();
+        reject(signal?.reason);
+      };
       const unsubscribe = this.subscribe((state) => {
         if (!SETTLING.has(state.status)) {
+          signal?.removeEventListener('abort', stop);
           unsubscribe();
           resolve(state);
         }
       });
+      signal?.addEventListener('abort', stop, { once: true });
     });
   }
 
