@@ -48,6 +48,7 @@ export class LocalConnection {
   private opening: Promise<LocalChannel | null> | null = null;
   private watched: EventTarget | null = null;
   private frozen = false;
+  private scanController: AbortController | null = null;
   // Whether the browser lets this site reach the app's ports.
   readonly access: LocalAccessWatch;
   // The session a Use TensorPass tap handed over and the app has not answered yet. Another tap hands it again,
@@ -127,6 +128,8 @@ export class LocalConnection {
     });
     page.document.addEventListener('freeze', () => {
       this.frozen = true;
+      this.scanController?.abort();
+      this.opening = null;
       this.channel?.close();
     });
     page.document.addEventListener('resume', () => {
@@ -164,23 +167,39 @@ export class LocalConnection {
     if (this.channel) {
       return Promise.resolve(this.channel);
     }
-    this.opening ??= this.scan().finally(() => {
-      this.opening = null;
-    });
+    if (this.frozen) {
+      return Promise.resolve(null);
+    }
+    if (!this.opening) {
+      const controller = new AbortController();
+      this.scanController = controller;
+      this.opening = this.scan(controller.signal).finally(() => {
+        // A resume may already have started the next scan.
+        if (this.scanController === controller) {
+          this.scanController = null;
+          this.opening = null;
+        }
+      });
+    }
     return this.opening;
   }
 
-  private async scan(): Promise<LocalChannel | null> {
+  private async scan(signal: AbortSignal): Promise<LocalChannel | null> {
     const session = await this.sessions.load();
-    if (!session) {
+    if (!session || signal.aborted) {
       return null;
     }
     const channel = await openChannel({
       session,
+      signal,
       events: { onMessage: (message) => this.wallet.receive(message), onClose: (closed) => this.closed(closed) },
       opener: this.opener,
       readyFrame: (appPoint) => this.bindings.readyFrame(session, appPoint),
     });
+    if (signal.aborted) {
+      channel?.close();
+      return null;
+    }
     if (!channel) {
       // Sockets a freeze failed say nothing of the app. Otherwise the app declined or ended the session it was
       // handed, so the next tap hands a new one.

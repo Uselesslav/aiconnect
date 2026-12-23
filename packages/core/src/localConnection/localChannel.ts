@@ -46,6 +46,7 @@ export type ReadyFrameOf = (appPoint: Uint8Array<ArrayBuffer>) => Promise<ReadyF
 // What a page needs to open a channel to the app: its session, the channel's events, how it reaches the ports, and
 // its ready frame.
 export interface ChannelRequest {
+  signal?: AbortSignal;
   session: LocalSession;
   events: ChannelEvents;
   opener: ChannelOpener;
@@ -318,6 +319,7 @@ async function tryPort(attempt: PortAttempt): Promise<LocalChannel | null> {
     return null;
   }
   const channel = new LocalChannel({ socket, session, port, challenge, events, readyFrame });
+  attempt.signal?.addEventListener('abort', () => channel.close(), { once: true });
   const stopWaiting = opener.whenGranted(() => channel.limitHandshake());
   const ready = await channel.ready;
   stopWaiting();
@@ -331,6 +333,9 @@ async function tryPort(attempt: PortAttempt): Promise<LocalChannel | null> {
 export async function openChannel(request: ChannelRequest): Promise<LocalChannel | null> {
   const fallback = new ProtocolOneFallback();
   for (const [index, port] of LOCAL_PORTS.entries()) {
+    if (request.signal?.aborted) {
+      return null;
+    }
     const channel = await tryPort({ ...request, port, source: LOCAL_CONNECT_SOURCES[index] });
     if (channel?.proven) {
       fallback.drop();
