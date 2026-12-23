@@ -203,7 +203,11 @@ export class LocalConnection {
       return;
     }
     this.channel = null;
-    this.sessions.markAlive(this.env.now());
+    try {
+      this.sessions.markAlive(this.env.now());
+    } catch {
+      // Updating the timestamp is best effort. A failed write must not strand pending requests.
+    }
     this.wallet.disconnected();
   }
 
