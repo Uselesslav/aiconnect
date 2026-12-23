@@ -54,6 +54,42 @@ afterEach(() => {
   }
 });
 
+for (const reporter of ['reportError', 'console'] as const) {
+  test(`a subscriber error goes to ${reporter} without changing the wallet's approval`, async (t) => {
+    const reports: unknown[] = [];
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'reportError');
+    t.after(() => {
+      if (previous) {
+        Object.defineProperty(globalThis, 'reportError', previous);
+      } else {
+        Reflect.deleteProperty(globalThis, 'reportError');
+      }
+    });
+    const report = (error: unknown) => reports.push(error);
+    Object.defineProperty(globalThis, 'reportError', {
+      configurable: true, value: reporter === 'reportError' ? report : undefined,
+    });
+    if (reporter === 'console') {
+      t.mock.method(console, 'error', report);
+    }
+    pageWithWallet(new Map(), { connected: false });
+    const client = new AiConnect();
+    await settled(client);
+    const failure = new Error('view already disposed');
+    client.subscribe((state) => {
+      if (state.status === 'connected') {
+        throw failure;
+      }
+    });
+    const seen: string[] = [];
+    client.subscribe((state) => { seen.push(state.status); });
+    await client.connect();
+    assert.deepEqual(seen, ['connecting', 'connected']);
+    assert.equal(client.state.status, 'connected');
+    assert.deepEqual(reports, [failure]);
+  });
+}
+
 function settled(client: AiConnect): Promise<ConnectionState> {
   return new Promise((resolve) => {
     const unsubscribe = client.subscribe((state) => {

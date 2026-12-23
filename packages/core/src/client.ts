@@ -451,7 +451,16 @@ export class AiConnect {
       this.announce('connect');
     }
     for (const listener of this.listeners) {
-      listener(state);
+      try {
+        listener(state);
+      } catch (error) {
+        // A consumer failure must not turn a successful wallet reply into a connection error.
+        if (typeof globalThis.reportError === 'function') {
+          globalThis.reportError(error);
+        } else {
+          console.error(error);
+        }
+      }
     }
   }
 }
